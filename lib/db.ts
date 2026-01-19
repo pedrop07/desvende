@@ -10,6 +10,7 @@ export function getDb(): Database.Database {
   if (!db) {
     db = new Database(dbPath);
     db.pragma('journal_mode = WAL');
+    db.pragma('foreign_keys = ON');
 
     // Initialize schema if needed
     const schemaPath = path.join(process.cwd(), 'lib/db/schema.sql');

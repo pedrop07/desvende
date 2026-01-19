@@ -1,6 +1,6 @@
 import { NextAuthOptions } from 'next-auth';
 import GithubProvider from 'next-auth/providers/github';
-import { getDb } from './db';
+import { getDb, User } from './db';
 
 export const authOptions: NextAuthOptions = {
   providers: [
@@ -11,7 +11,8 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async signIn({ user, account }) {
-      if (!user.email || !account?.providerAccountId) {
+      // Only require providerAccountId - email can be private on GitHub
+      if (!account?.providerAccountId) {
         return false;
       }
 
@@ -23,10 +24,13 @@ export const authOptions: NextAuthOptions = {
           .get(account.providerAccountId);
 
         if (!existing) {
-          // Create new user
+          // Create new user - use name, or email prefix, or GitHub ID as fallback
+          const username = user.name ||
+            (user.email ? user.email.split('@')[0] : `user_${account.providerAccountId}`);
+
           db.prepare(
             'INSERT INTO users (github_id, username) VALUES (?, ?)'
-          ).run(account.providerAccountId, user.name || user.email.split('@')[0]);
+          ).run(account.providerAccountId, username);
         }
 
         return true;
@@ -35,9 +39,24 @@ export const authOptions: NextAuthOptions = {
         return false;
       }
     },
+    async jwt({ token, account }) {
+      // On initial sign-in, look up the database user ID and add it to the token
+      if (account?.providerAccountId) {
+        const db = getDb();
+        const dbUser = db
+          .prepare('SELECT id FROM users WHERE github_id = ?')
+          .get(account.providerAccountId) as User | undefined;
+
+        if (dbUser) {
+          token.dbUserId = dbUser.id;
+        }
+      }
+      return token;
+    },
     async session({ session, token }) {
-      if (session.user) {
-        (session.user as any).id = token.sub;
+      if (session.user && token.dbUserId) {
+        // Use the database user ID, not the GitHub provider ID
+        (session.user as any).id = token.dbUserId;
       }
       return session;
     },

@@ -18,20 +18,15 @@ export const authOptions: NextAuthOptions = {
 
       const db = getDb();
       try {
-        // Check if user exists
-        const existing = db
-          .prepare('SELECT id FROM users WHERE github_id = ?')
-          .get(account.providerAccountId);
+        // Create new user - use name, or email prefix, or GitHub ID as fallback
+        // INSERT OR IGNORE handles race conditions where concurrent sign-ins
+        // might try to create the same user simultaneously
+        const username = user.name ||
+          (user.email ? user.email.split('@')[0] : `user_${account.providerAccountId}`);
 
-        if (!existing) {
-          // Create new user - use name, or email prefix, or GitHub ID as fallback
-          const username = user.name ||
-            (user.email ? user.email.split('@')[0] : `user_${account.providerAccountId}`);
-
-          db.prepare(
-            'INSERT INTO users (github_id, username) VALUES (?, ?)'
-          ).run(account.providerAccountId, username);
-        }
+        db.prepare(
+          'INSERT OR IGNORE INTO users (github_id, username) VALUES (?, ?)'
+        ).run(account.providerAccountId, username);
 
         return true;
       } catch (error) {

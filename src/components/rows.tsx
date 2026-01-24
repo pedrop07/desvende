@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { removeAccents } from "@/utils/removeAccents";
-import { tv } from "tailwind-variants";
-import toast from "react-hot-toast";
 import { ROWS } from "@/constants/rows";
 import type { Row } from "@/types/types";
-import { acceptedAnswers } from "../../constants/accepted-answers";
 import { isNotAcceptedWord } from "@/utils/isNotAcceptedWord";
+import { removeAccents } from "@/utils/removeAccents";
+import { useCallback, useEffect, useState } from "react";
+import toast from "react-hot-toast";
+import { tv } from "tailwind-variants";
+import { acceptedAnswers } from "../../constants/accepted-answers";
 import { Result } from "./result";
 
 function containsNonStringValue(array: string[]) {

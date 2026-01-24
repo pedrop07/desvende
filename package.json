@@ -13,16 +13,12 @@
     "@types/react": "^18.2.15",
     "@types/react-dom": "^18.2.7",
     "autoprefixer": "^10.4.14",
-    "axios": "^1.13.2",
-    "better-sqlite3": "^12.6.2",
+    "canvas-confetti": "^1.9.3",
     "clsx": "^2.1.1",
-    "dotenv": "^17.2.3",
     "eslint": "^8.45.0",
     "eslint-config-next": "^13.4.10",
-    "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.263.1",
     "next": "^13.4.10",
-    "next-auth": "^4.24.13",
     "postcss": "^8.4.26",
     "react": "^18.2.0",
     "react-countdown": "^2.3.6",
@@ -30,15 +26,13 @@
     "react-hot-toast": "^2.6.0",
     "tailwind-variants": "^0.1.20",
     "tailwindcss": "^3.3.3",
-    "typescript": "^5.1.6",
-    "zod": "^4.3.5"
+    "typescript": "^5.1.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.4",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
-    "@types/better-sqlite3": "^7.6.13",
-    "@types/jsonwebtoken": "^9.0.10",
+    "@types/canvas-confetti": "^1.6.4",
     "jest": "^30.2.0",
     "tsx": "^4.21.0"
   }

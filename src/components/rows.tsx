@@ -8,7 +8,6 @@ import { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
 import { tv } from "tailwind-variants";
 import { acceptedAnswers } from "../../constants/accepted-answers";
-import { Result } from "./result";
 
 function containsNonStringValue(array: string[]) {
 	for (let i = 0; i < array.length; i++) {
@@ -37,6 +36,7 @@ interface LocalStorageData {
 interface RowProps {
 	answerArray: string[];
 	answerString: string;
+	onGameEnd: (isCorrect: boolean) => void;
 }
 
 const letterStyle = tv({
@@ -54,11 +54,11 @@ const letterStyle = tv({
 	},
 });
 
-export function Rows({ answerArray, answerString }: RowProps) {
+export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 	const [rows, setRows] = useState(ROWS);
 	const [activeRowId, setActiveRowId] = useState(0);
 	const [isFinished, setIsFinished] = useState(false);
-	const [isCorrect, setIsCorrect] = useState(false);
+	const [hasCalledOnGameEnd, setHasCalledOnGameEnd] = useState(false);
 
 	const getActiveLetterIndex = () => {
 		const letters = rows[activeRowId].letters;
@@ -151,6 +151,7 @@ export function Rows({ answerArray, answerString }: RowProps) {
 		const attempts = rows.map((row) => {
 			return row.letters.map(({ value }) => value).join("");
 		});
+		attempts[activeRowId] = attempt;
 
 		const localStorageData = {
 			attempts: attempts,
@@ -161,13 +162,14 @@ export function Rows({ answerArray, answerString }: RowProps) {
 
 		if (attempt === removeAccents(answerString)) {
 			setIsFinished(true);
-			setIsCorrect(true);
 			setActiveRowId(7);
 			return;
 		}
 
-		const hasFinished = attempts.every((attempt) => attempt.length >= 5);
-		if (hasFinished) setIsFinished(true);
+		const hasFinished = attempts.every((att) => att.length >= 5);
+		if (hasFinished) {
+			setIsFinished(true);
+		}
 
 		setActiveRowId((prevState) => prevState + 1);
 	};
@@ -203,6 +205,17 @@ export function Rows({ answerArray, answerString }: RowProps) {
 		if (isFinished) document.removeEventListener("keydown", handleKeyDownEvent);
 		return () => document.removeEventListener("keydown", handleKeyDownEvent);
 	}, [handleKeyDownEvent, isFinished]);
+
+	// Handle game end and trigger callback
+	useEffect(() => {
+		if (isFinished && !hasCalledOnGameEnd) {
+			const attempts = rows.map((row) => row.letters.map(({ value }) => value).join(""));
+			const isCorrect = attempts.some((attempt) => attempt === removeAccents(answerString));
+			setHasCalledOnGameEnd(true);
+			// Small delay to let the UI update first
+			setTimeout(() => onGameEnd(isCorrect), 300);
+		}
+	}, [isFinished, hasCalledOnGameEnd, rows, answerString, onGameEnd]);
 
 	useEffect(() => {
 		const localStorageAttempts = localStorage.getItem("@desvende:attempts");
@@ -244,70 +257,68 @@ export function Rows({ answerArray, answerString }: RowProps) {
 			});
 			setRows(updatedRows);
 
-			const activeRowId = attempts.findIndex((attempt) => attempt === "");
-			setActiveRowId(activeRowId);
+			const newActiveRowId = attempts.findIndex((attempt) => attempt === "");
+			setActiveRowId(newActiveRowId === -1 ? 6 : newActiveRowId);
 
 			const isCorrect = attempts.includes(removeAccents(answerString));
 			if (isCorrect) {
 				setIsFinished(true);
-				setIsCorrect(true);
+				setHasCalledOnGameEnd(true);
 				setActiveRowId(7);
 			}
 
 			const hasFinished = attempts.every((attempt) => attempt.length >= 5);
 			if (attempts.length === 6 && hasFinished) {
 				setIsFinished(true);
+				setHasCalledOnGameEnd(true);
 			}
 		}
 	}, []);
 
 	return (
-		<>
-			{isFinished && <Result answer={answerString} isCorrect={isCorrect} />}
-			<div className="flex justify-center items-center flex-col gap-3 mt-4">
-				{rows.map((row) => {
-					return (
-						<div key={row.id} className="flex justify-center items-center gap-3" data-active={row.id === activeRowId}>
-							{row.letters.map((letter, index) => {
-								let position: "correct" | "wrong" | "near" | undefined;
+		<div className="flex justify-center items-center flex-col gap-3 mt-4">
+			{rows.map((row) => {
+				return (
+					<div key={row.id} className="flex justify-center items-center gap-3" data-active={row.id === activeRowId}>
+						{row.letters.map((letter, index) => {
+							let position: "correct" | "wrong" | "near" | undefined;
 
-								let value = letter.value;
+							let value = letter.value;
 
-								if (row.hasSubmitted && letter.value !== "") {
-									position = "wrong";
-									const attempt = acceptedAnswers.find(
-										(word) => removeAccents(word) === row.attempt.toLowerCase(),
-									) as string;
+							if (row.hasSubmitted && letter.value !== "") {
+								position = "wrong";
+								const attempt = acceptedAnswers.find(
+									(word) => removeAccents(word) === row.attempt.toLowerCase(),
+								) as string;
 
-									const attemptArray = attempt.toUpperCase().split("");
-									value = attemptArray[index];
+								const attemptArray = attempt.toUpperCase().split("");
+								value = attemptArray[index];
 
-									if (removeAccents(answerString).includes(letter.value)) {
-										position = "near";
-									}
-
-									if (letter.value === removeAccents(answerArray[index])) {
-										position = "correct";
-									}
+								if (removeAccents(answerString).includes(letter.value)) {
+									position = "near";
 								}
 
-								const isActive = row.id === activeRowId;
+								if (letter.value === removeAccents(answerArray[index])) {
+									position = "correct";
+								}
+							}
 
-								return (
-									<div
-										key={letter.id}
-										className={letterStyle({ active: isActive, color: position })}
-										data-active={letter.active}
-										onClick={() => handleClickLetter(letter.id, row.id)}
-									>
-										{value}
-									</div>
-								);
-							})}
-						</div>
-					);
-				})}
-			</div>
-		</>
+							const isActive = row.id === activeRowId;
+
+							return (
+								<div
+									key={letter.id}
+									className={letterStyle({ active: isActive, color: position })}
+									data-active={letter.active}
+									onClick={() => handleClickLetter(letter.id, row.id)}
+								>
+									{value}
+								</div>
+							);
+						})}
+					</div>
+				);
+			})}
+		</div>
 	);
 }

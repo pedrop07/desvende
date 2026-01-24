@@ -138,7 +138,7 @@ export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChang
 	);
 
 	const handleChangeLetterValue = useCallback(
-		(letterId: number, newValue: string) => {
+		(letterId: number, newValue: string, moveToNext = false) => {
 			if (activeRowId >= rows.length) return;
 
 			setRows((prevRows) => {
@@ -150,17 +150,26 @@ export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChang
 				const isNotFirstLetter = letterId !== 0;
 
 				if (isNewValueEmpty && isCurrentLetterEmpty && isNotFirstLetter) {
+					// Backspace on empty cell - clear previous and move back
 					activeRow.letters[letterId - 1].value = "";
-					// Move active to previous letter
 					const currentActive = activeRow.letters.findIndex(({ active }) => active);
 					if (currentActive !== -1) activeRow.letters[currentActive].active = false;
 					activeRow.letters[letterId - 1].active = true;
 				} else {
+					// Set the letter value
 					activeRow.letters[letterId].value = newValue;
-					// Trigger pop animation
+
+					// Trigger pop animation for non-empty values
 					if (newValue !== "") {
 						setPoppingLetter({ row: activeRowId, letter: letterId });
 						setTimeout(() => setPoppingLetter(null), 100);
+					}
+
+					// Move to next cell in the same state update (if requested and not at last cell)
+					if (moveToNext && newValue !== "" && letterId < 4) {
+						const currentActive = activeRow.letters.findIndex(({ active }) => active);
+						if (currentActive !== -1) activeRow.letters[currentActive].active = false;
+						activeRow.letters[letterId + 1].active = true;
 					}
 				}
 
@@ -304,7 +313,6 @@ export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChang
 			if (activeRowId >= rows.length) return;
 
 			const activeLetterIndex = getActiveLetterIndex();
-			const letters = rows[activeRowId].letters;
 
 			if (key === "BACKSPACE") {
 				handleChangeLetterValue(activeLetterIndex, "");
@@ -316,20 +324,12 @@ export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChang
 				return;
 			}
 
-			// Letter key
+			// Letter key - set value and move to next in a single state update
 			if (key.length === 1 && /^[A-Z]$/.test(key)) {
-				handleChangeLetterValue(activeLetterIndex, key);
-
-				// Move to next empty letter
-				const nextEmptyLetterIndex = letters.findIndex(({ value }) => !value);
-				if (nextEmptyLetterIndex !== -1 && nextEmptyLetterIndex !== activeLetterIndex) {
-					setTimeout(() => handleActiveLetter(nextEmptyLetterIndex), 0);
-				} else if (activeLetterIndex < 4) {
-					setTimeout(() => handleActiveLetter(activeLetterIndex + 1), 0);
-				}
+				handleChangeLetterValue(activeLetterIndex, key, true);
 			}
 		},
-		[isFinished, activeRowId, rows, getActiveLetterIndex, handleChangeLetterValue, handleSubmit, handleActiveLetter],
+		[isFinished, activeRowId, rows, getActiveLetterIndex, handleChangeLetterValue, handleSubmit],
 	);
 
 	// Register keyboard input handler
@@ -348,18 +348,15 @@ export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChang
 		(event: KeyboardEvent) => {
 			if (activeRowId >= rows.length) return;
 
-			const letters = rows[activeRowId].letters;
 			const activeLetterIndex = getActiveLetterIndex();
 
 			if (event.code === "ArrowRight") handleActiveLetter(activeLetterIndex + 1);
 
 			if (event.code === "ArrowLeft") handleActiveLetter(activeLetterIndex - 1);
 
+			// Letter key - set value and move to next in a single state update
 			if (event.code.includes("Key")) {
-				handleChangeLetterValue(activeLetterIndex, event.key.toUpperCase());
-
-				const nextEmptyLetterIndex = letters.findIndex(({ value }) => !value);
-				if (nextEmptyLetterIndex !== -1) handleActiveLetter(nextEmptyLetterIndex);
+				handleChangeLetterValue(activeLetterIndex, event.key.toUpperCase(), true);
 			}
 
 			if (event.code === "Backspace") handleChangeLetterValue(activeLetterIndex, "");
@@ -538,7 +535,6 @@ export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChang
 										${isPoppingThis ? "animate-pop" : ""}
 										${shouldFlip ? "animate-flip" : ""}
 										${shouldBounce ? "animate-bounce-letter" : ""}
-										${isActive && !row.hasSubmitted ? "animate-pulse-glow" : ""}
 									`}
 									style={{
 										animationDelay: shouldFlip || shouldBounce ? `${index * 100}ms` : "0ms",

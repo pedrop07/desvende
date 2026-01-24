@@ -1,12 +1,12 @@
 "use client";
 
 import { ROWS } from "@/constants/rows";
+import type { LetterStates } from "@/types/keyboard";
 import type { Row } from "@/types/types";
 import { isNotAcceptedWord } from "@/utils/isNotAcceptedWord";
 import { removeAccents } from "@/utils/removeAccents";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { tv } from "tailwind-variants";
 import { acceptedAnswers } from "../../constants/accepted-answers";
 
 function containsNonStringValue(array: string[]) {
@@ -31,90 +31,195 @@ function containsEmptyValues(array: string[]) {
 interface LocalStorageData {
 	attempts: string[];
 	expires: number;
+	hash?: string;
 }
 
 interface RowProps {
 	answerArray: string[];
 	answerString: string;
 	onGameEnd: (isCorrect: boolean) => void;
+	onLetterStatesChange: (states: LetterStates) => void;
+	onKeyboardInput?: (handler: (key: string) => void) => void;
 }
 
-const letterStyle = tv({
-	base: "w-[77px] h-[77px] text-4xl p-3 font-bold text-white flex justify-center items-center rounded-md",
-	variants: {
-		active: {
-			true: "cursor-pointer data-[active=true]:border-violet-400 data-[active=true]:border-b-8 border-2 border-violet-600",
-			false: "bg-indigo-900",
-		},
-		color: {
-			correct: "bg-emerald-500",
-			wrong: "bg-rose-500",
-			near: "bg-yellow-400",
-		},
-	},
-});
+// Simple hash function for integrity check
+function simpleHash(data: string): string {
+	let hash = 0;
+	for (let i = 0; i < data.length; i++) {
+		const char = data.charCodeAt(i);
+		hash = (hash << 5) - hash + char;
+		hash = hash & hash;
+	}
+	return Math.abs(hash).toString(36);
+}
 
-export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
+function createStorageHash(attempts: string[], expires: number): string {
+	return simpleHash(`${attempts.join(",")}:${expires}:desvende_salt_2024`);
+}
+
+function validateStorageData(data: LocalStorageData): boolean {
+	// Check hash integrity
+	const expectedHash = createStorageHash(data.attempts, data.expires);
+	if (data.hash && data.hash !== expectedHash) {
+		return false;
+	}
+
+	// Validate attempts structure
+	if (!Array.isArray(data.attempts) || data.attempts.length !== 6) {
+		return false;
+	}
+
+	// Validate each attempt
+	for (const attempt of data.attempts) {
+		if (typeof attempt !== "string") return false;
+		if (attempt !== "" && attempt.length !== 5) return false;
+		if (attempt !== "" && !/^[A-Z]+$/.test(attempt)) return false;
+		if (attempt !== "" && isNotAcceptedWord(attempt)) return false;
+	}
+
+	// Check for invalid empty patterns
+	if (containsNonStringValue(data.attempts) || containsEmptyValues(data.attempts)) {
+		return false;
+	}
+
+	// Check expiration
+	if (typeof data.expires !== "number" || Date.now() >= data.expires) {
+		return false;
+	}
+
+	return true;
+}
+
+export function Rows({ answerArray, answerString, onGameEnd, onLetterStatesChange, onKeyboardInput }: RowProps) {
 	const [rows, setRows] = useState(ROWS);
 	const [activeRowId, setActiveRowId] = useState(0);
 	const [isFinished, setIsFinished] = useState(false);
 	const [hasCalledOnGameEnd, setHasCalledOnGameEnd] = useState(false);
+	const [letterStates, setLetterStates] = useState<LetterStates>({});
+	const [animatingRow, setAnimatingRow] = useState<number | null>(null);
+	const [shakingRow, setShakingRow] = useState<number | null>(null);
+	const [winningRow, setWinningRow] = useState<number | null>(null);
+	const [poppingLetter, setPoppingLetter] = useState<{ row: number; letter: number } | null>(null);
+	const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
 
-	const getActiveLetterIndex = () => {
+	const getActiveLetterIndex = useCallback(() => {
+		if (activeRowId >= rows.length) return 0;
 		const letters = rows[activeRowId].letters;
 		const activeLetterIndex = letters.findIndex(({ active }) => active === true);
-		return activeLetterIndex;
-	};
+		return activeLetterIndex === -1 ? 0 : activeLetterIndex;
+	}, [activeRowId, rows]);
 
-	const isInvalidLetterId = (letterId: number) => !(letterId >= 0 && letterId < rows[activeRowId].letters.length);
+	const isInvalidLetterId = useCallback(
+		(letterId: number) => {
+			if (activeRowId >= rows.length) return true;
+			return !(letterId >= 0 && letterId < rows[activeRowId].letters.length);
+		},
+		[activeRowId, rows],
+	);
 
-	const handleActiveLetter = (letterId: number) => {
-		if (isInvalidLetterId(letterId)) return;
+	const handleActiveLetter = useCallback(
+		(letterId: number) => {
+			if (isInvalidLetterId(letterId)) return;
 
-		const newRows = [...rows];
-		const activeRow = newRows[activeRowId];
-		const activeLetterId = getActiveLetterIndex();
+			setRows((prevRows) => {
+				const newRows = JSON.parse(JSON.stringify(prevRows)) as Row[];
+				const activeRow = newRows[activeRowId];
+				const activeLetterId = activeRow.letters.findIndex(({ active }) => active === true);
 
-		activeRow.letters[activeLetterId].active = false;
-		activeRow.letters[letterId].active = true;
+				if (activeLetterId !== -1) {
+					activeRow.letters[activeLetterId].active = false;
+				}
+				activeRow.letters[letterId].active = true;
 
-		setRows(newRows);
-	};
+				return newRows;
+			});
+		},
+		[activeRowId, isInvalidLetterId],
+	);
 
-	const handleChangeLetterValue = (letterId: number, newValue: string) => {
-		const newRows = [...rows];
-		const activeRow = newRows[activeRowId];
+	const handleChangeLetterValue = useCallback(
+		(letterId: number, newValue: string) => {
+			if (activeRowId >= rows.length) return;
 
-		const isCurrentLetterEmpty = newRows[activeRowId].letters[letterId].value === "";
-		const isNewValueEmpty = newValue === "";
-		const isNotFirstLetter = letterId !== 0;
+			setRows((prevRows) => {
+				const newRows = JSON.parse(JSON.stringify(prevRows)) as Row[];
+				const activeRow = newRows[activeRowId];
 
-		const removePreviousLetterValue = () => {
-			activeRow.letters[letterId - 1].value = "";
-			handleActiveLetter(letterId - 1);
-		};
+				const isCurrentLetterEmpty = activeRow.letters[letterId].value === "";
+				const isNewValueEmpty = newValue === "";
+				const isNotFirstLetter = letterId !== 0;
 
-		const updateCurrentLetterValue = () => {
-			activeRow.letters[letterId].value = newValue;
-		};
+				if (isNewValueEmpty && isCurrentLetterEmpty && isNotFirstLetter) {
+					activeRow.letters[letterId - 1].value = "";
+					// Move active to previous letter
+					const currentActive = activeRow.letters.findIndex(({ active }) => active);
+					if (currentActive !== -1) activeRow.letters[currentActive].active = false;
+					activeRow.letters[letterId - 1].active = true;
+				} else {
+					activeRow.letters[letterId].value = newValue;
+					// Trigger pop animation
+					if (newValue !== "") {
+						setPoppingLetter({ row: activeRowId, letter: letterId });
+						setTimeout(() => setPoppingLetter(null), 100);
+					}
+				}
 
-		if (isNewValueEmpty && isCurrentLetterEmpty && isNotFirstLetter) {
-			removePreviousLetterValue();
-			return;
-		}
+				return newRows;
+			});
+		},
+		[activeRowId, rows.length],
+	);
 
-		updateCurrentLetterValue();
+	const handleClickLetter = useCallback(
+		(letterId: number, rowId: number) => {
+			if (rowId !== activeRowId) return;
+			if (isFinished) return;
+			handleActiveLetter(letterId);
+		},
+		[activeRowId, isFinished, handleActiveLetter],
+	);
 
-		setRows(newRows);
-	};
+	const updateLetterStates = useCallback(
+		(attempt: string, answer: string) => {
+			const normalizedAnswer = removeAccents(answer);
 
-	const handleClickLetter = (letterId: number, rowId: number) => {
-		if (rowId !== activeRowId) return;
-		if (isFinished) return;
-		handleActiveLetter(letterId);
-	};
+			setLetterStates((prevStates) => {
+				const newStates = { ...prevStates };
 
-	const handleSubmit = () => {
+				for (let i = 0; i < attempt.length; i++) {
+					const letter = attempt[i];
+					let newState: "correct" | "present" | "absent";
+
+					if (letter === removeAccents(answerArray[i])) {
+						newState = "correct";
+					} else if (normalizedAnswer.includes(letter)) {
+						newState = "present";
+					} else {
+						newState = "absent";
+					}
+
+					// Priority: correct > present > absent
+					const currentState = newStates[letter];
+					if (currentState === "correct") continue;
+					if (currentState === "present" && newState === "absent") continue;
+
+					newStates[letter] = newState;
+				}
+
+				return newStates;
+			});
+		},
+		[answerArray],
+	);
+
+	const triggerShake = useCallback(() => {
+		setShakingRow(activeRowId);
+		setTimeout(() => setShakingRow(null), 500);
+	}, [activeRowId]);
+
+	const handleSubmit = useCallback(() => {
+		if (activeRowId >= rows.length) return;
+
 		const attempt = rows[activeRowId].letters.map(({ value }) => value).join("");
 
 		if (attempt.length < 5) {
@@ -127,6 +232,7 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 					backgroundColor: "#7C3AED",
 				},
 			});
+			triggerShake();
 			return;
 		}
 
@@ -140,43 +246,107 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 					backgroundColor: "#7C3AED",
 				},
 			});
+			triggerShake();
 			return;
 		}
 
-		const newState = [...rows];
-		newState[activeRowId].attempt = attempt;
-		newState[activeRowId].hasSubmitted = true;
-		setRows(newState);
+		// Start flip animation
+		setAnimatingRow(activeRowId);
 
-		const attempts = rows.map((row) => {
-			return row.letters.map(({ value }) => value).join("");
+		setRows((prevRows) => {
+			const newState = JSON.parse(JSON.stringify(prevRows)) as Row[];
+			newState[activeRowId].attempt = attempt;
+			newState[activeRowId].hasSubmitted = true;
+			return newState;
 		});
+
+		// Update letter states for keyboard
+		updateLetterStates(attempt, answerString);
+
+		const attempts = rows.map((row) => row.letters.map(({ value }) => value).join(""));
 		attempts[activeRowId] = attempt;
 
-		const localStorageData = {
+		const expires = new Date().setHours(24, 0, 0, 0);
+		const localStorageData: LocalStorageData = {
 			attempts: attempts,
-			expires: new Date().setHours(24, 0, 0, 0),
+			expires: expires,
+			hash: createStorageHash(attempts, expires),
 		};
 
 		localStorage.setItem("@desvende:attempts", JSON.stringify(localStorageData));
 
-		if (attempt === removeAccents(answerString)) {
-			setIsFinished(true);
-			setActiveRowId(7);
-			return;
-		}
+		// End animation after flip completes
+		setTimeout(() => {
+			setAnimatingRow(null);
 
-		const hasFinished = attempts.every((att) => att.length >= 5);
-		if (hasFinished) {
-			setIsFinished(true);
-		}
+			if (attempt === removeAccents(answerString)) {
+				setWinningRow(activeRowId);
+				setTimeout(() => {
+					setIsFinished(true);
+					setActiveRowId(7);
+				}, 500);
+				return;
+			}
 
-		setActiveRowId((prevState) => prevState + 1);
-	};
+			const hasFinished = attempts.every((att) => att.length >= 5);
+			if (hasFinished) {
+				setIsFinished(true);
+			}
+
+			setActiveRowId((prevState) => prevState + 1);
+		}, 500);
+	}, [activeRowId, rows, answerString, triggerShake, updateLetterStates]);
+
+	// Handle keyboard input from virtual keyboard
+	const handleKeyboardInput = useCallback(
+		(key: string) => {
+			if (isFinished) return;
+			if (activeRowId >= rows.length) return;
+
+			const activeLetterIndex = getActiveLetterIndex();
+			const letters = rows[activeRowId].letters;
+
+			if (key === "BACKSPACE") {
+				handleChangeLetterValue(activeLetterIndex, "");
+				return;
+			}
+
+			if (key === "ENTER") {
+				handleSubmit();
+				return;
+			}
+
+			// Letter key
+			if (key.length === 1 && /^[A-Z]$/.test(key)) {
+				handleChangeLetterValue(activeLetterIndex, key);
+
+				// Move to next empty letter
+				const nextEmptyLetterIndex = letters.findIndex(({ value }) => !value);
+				if (nextEmptyLetterIndex !== -1 && nextEmptyLetterIndex !== activeLetterIndex) {
+					setTimeout(() => handleActiveLetter(nextEmptyLetterIndex), 0);
+				} else if (activeLetterIndex < 4) {
+					setTimeout(() => handleActiveLetter(activeLetterIndex + 1), 0);
+				}
+			}
+		},
+		[isFinished, activeRowId, rows, getActiveLetterIndex, handleChangeLetterValue, handleSubmit, handleActiveLetter],
+	);
+
+	// Register keyboard input handler
+	useEffect(() => {
+		if (onKeyboardInput) {
+			onKeyboardInput(handleKeyboardInput);
+		}
+	}, [onKeyboardInput, handleKeyboardInput]);
+
+	// Update parent with letter states
+	useEffect(() => {
+		onLetterStatesChange(letterStates);
+	}, [letterStates, onLetterStatesChange]);
 
 	const handleKeyDownEvent = useCallback(
 		(event: KeyboardEvent) => {
-			if (activeRowId === rows.length) return;
+			if (activeRowId >= rows.length) return;
 
 			const letters = rows[activeRowId].letters;
 			const activeLetterIndex = getActiveLetterIndex();
@@ -196,7 +366,7 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 
 			if (event.code === "Enter") handleSubmit();
 		},
-		[activeRowId],
+		[activeRowId, rows, getActiveLetterIndex, handleActiveLetter, handleChangeLetterValue, handleSubmit],
 	);
 
 	useEffect(() => {
@@ -212,32 +382,31 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 			const attempts = rows.map((row) => row.letters.map(({ value }) => value).join(""));
 			const isCorrect = attempts.some((attempt) => attempt === removeAccents(answerString));
 			setHasCalledOnGameEnd(true);
-			// Small delay to let the UI update first
-			setTimeout(() => onGameEnd(isCorrect), 300);
+			setTimeout(() => onGameEnd(isCorrect), 800);
 		}
 	}, [isFinished, hasCalledOnGameEnd, rows, answerString, onGameEnd]);
 
+	// Load from localStorage on mount
 	useEffect(() => {
 		const localStorageAttempts = localStorage.getItem("@desvende:attempts");
 
 		if (localStorageAttempts) {
-			const { attempts, expires } = JSON.parse(localStorageAttempts) as LocalStorageData;
-
-			if (!Array.isArray(attempts) || containsNonStringValue(attempts) || containsEmptyValues(attempts)) {
+			let data: LocalStorageData;
+			try {
+				data = JSON.parse(localStorageAttempts) as LocalStorageData;
+			} catch {
 				localStorage.removeItem("@desvende:attempts");
 				return;
 			}
 
-			let wordDoesNotExist = false;
-
-			for (const attempt of attempts) {
-				if (isNotAcceptedWord(attempt) && attempt !== "") wordDoesNotExist = true;
-			}
-
-			if (Date.now() >= expires || attempts.length !== 6 || wordDoesNotExist) {
+			// Validate data integrity
+			if (!validateStorageData(data)) {
 				localStorage.removeItem("@desvende:attempts");
 				return;
 			}
+
+			const { attempts } = data;
+
 			const newState: Row[] = JSON.parse(JSON.stringify(ROWS));
 
 			const updatedRows = newState.map((row) => {
@@ -245,7 +414,7 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 				const finalAttempt = attempts[row.id];
 
 				row.letters.forEach((letter, index) => {
-					const newValue = attempts[row.id].split("")[index];
+					const newValue = attempts[row.id].split("")[index] || "";
 					letter.value = newValue;
 				});
 
@@ -256,6 +425,32 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 				};
 			});
 			setRows(updatedRows);
+
+			// Rebuild letter states from saved attempts
+			const newLetterStates: LetterStates = {};
+			for (const attempt of attempts) {
+				if (attempt.length === 5) {
+					for (let i = 0; i < attempt.length; i++) {
+						const letter = attempt[i];
+						let newState: "correct" | "present" | "absent";
+
+						if (letter === removeAccents(answerArray[i])) {
+							newState = "correct";
+						} else if (removeAccents(answerString).includes(letter)) {
+							newState = "present";
+						} else {
+							newState = "absent";
+						}
+
+						const currentState = newLetterStates[letter];
+						if (currentState === "correct") continue;
+						if (currentState === "present" && newState === "absent") continue;
+
+						newLetterStates[letter] = newState;
+					}
+				}
+			}
+			setLetterStates(newLetterStates);
 
 			const newActiveRowId = attempts.findIndex((attempt) => attempt === "");
 			setActiveRowId(newActiveRowId === -1 ? 6 : newActiveRowId);
@@ -273,16 +468,27 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 				setHasCalledOnGameEnd(true);
 			}
 		}
-	}, []);
+	}, [answerArray, answerString]);
 
 	return (
-		<div className="flex justify-center items-center flex-col gap-3 mt-4">
-			{rows.map((row) => {
+		<div className="flex justify-center items-center flex-col gap-1.5 sm:gap-2 mt-2 sm:mt-4 px-2">
+			{rows.map((row, rowIndex) => {
+				const isActive = row.id === activeRowId;
+				const isAnimating = animatingRow === row.id;
+				const isShaking = shakingRow === row.id;
+				const isWinning = winningRow === row.id;
+
 				return (
-					<div key={row.id} className="flex justify-center items-center gap-3" data-active={row.id === activeRowId}>
+					<div
+						key={row.id}
+						ref={(el) => {
+							rowRefs.current[rowIndex] = el;
+						}}
+						className={`flex justify-center items-center gap-1.5 sm:gap-2 ${isShaking ? "animate-shake" : ""}`}
+						data-active={isActive}
+					>
 						{row.letters.map((letter, index) => {
 							let position: "correct" | "wrong" | "near" | undefined;
-
 							let value = letter.value;
 
 							if (row.hasSubmitted && letter.value !== "") {
@@ -291,8 +497,10 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 									(word) => removeAccents(word) === row.attempt.toLowerCase(),
 								) as string;
 
-								const attemptArray = attempt.toUpperCase().split("");
-								value = attemptArray[index];
+								if (attempt) {
+									const attemptArray = attempt.toUpperCase().split("");
+									value = attemptArray[index];
+								}
 
 								if (removeAccents(answerString).includes(letter.value)) {
 									position = "near";
@@ -303,12 +511,38 @@ export function Rows({ answerArray, answerString, onGameEnd }: RowProps) {
 								}
 							}
 
-							const isActive = row.id === activeRowId;
+							const isPoppingThis = poppingLetter?.row === row.id && poppingLetter?.letter === index;
+							const shouldFlip = isAnimating;
+							const shouldBounce = isWinning;
+
+							// Color classes
+							let colorClass = "bg-indigo-900/50 border-2 border-indigo-700";
+							if (isActive && !row.hasSubmitted) {
+								colorClass = "border-2 border-violet-600 data-[active=true]:border-violet-400 data-[active=true]:border-b-4";
+							}
+							if (position === "correct") colorClass = "bg-emerald-500 border-0";
+							if (position === "near") colorClass = "bg-yellow-500 border-0";
+							if (position === "wrong") colorClass = "bg-gray-700 border-0";
 
 							return (
 								<div
 									key={letter.id}
-									className={letterStyle({ active: isActive, color: position })}
+									className={`
+										w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16
+										text-xl sm:text-2xl md:text-3xl
+										font-bold text-white
+										flex justify-center items-center rounded-lg
+										cursor-pointer select-none
+										color-transition
+										${colorClass}
+										${isPoppingThis ? "animate-pop" : ""}
+										${shouldFlip ? "animate-flip" : ""}
+										${shouldBounce ? "animate-bounce-letter" : ""}
+										${isActive && !row.hasSubmitted ? "animate-pulse-glow" : ""}
+									`}
+									style={{
+										animationDelay: shouldFlip || shouldBounce ? `${index * 100}ms` : "0ms",
+									}}
 									data-active={letter.active}
 									onClick={() => handleClickLetter(letter.id, row.id)}
 								>

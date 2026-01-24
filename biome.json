@@ -21,7 +21,7 @@
 		"rules": {
 			"recommended": true,
 			"suspicious": {
-				"noExplicitAny": "off"
+				"noExplicitAny": "error"
 			},
 			"correctness": {
 				"useExhaustiveDependencies": "off"
